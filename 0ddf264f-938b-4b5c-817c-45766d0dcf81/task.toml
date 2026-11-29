@@ -26,19 +26,13 @@ platforms = ["linux/amd64", "linux/arm64"]
 
 [verifier]
 timeout_sec = 900
-network_mode = "allowlist"
-allowed_hosts = ["api.openai.com", "api.anthropic.com", "host.docker.internal"]
+network_mode = "no-network"
 environment_mode = "separate"
 
 [verifier.environment]
-network_mode = "allowlist"
-allowed_hosts = ["api.openai.com", "api.anthropic.com", "host.docker.internal"]
+network_mode = "no-network"
 
 [verifier.env]
-ANTHROPIC_API_BASE = "${ANTHROPIC_API_BASE:-https://api.anthropic.com}"
-ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY:-}"
-OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
-OPENAI_BASE_URL = "${OPENAI_BASE_URL:-https://api.openai.com/v1}"
 LITELLM_LOCAL_MODEL_COST_MAP = "True"
 
 [agent]

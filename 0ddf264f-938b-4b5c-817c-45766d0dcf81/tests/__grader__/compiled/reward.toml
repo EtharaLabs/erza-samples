@@ -1,0 +1,9 @@
+# Stage 1 compiled-only layout (test.sh step 5): Reward Kit scores the compiled criteria of
+# test_output.py alone, so stage 1 makes no model call. Stage 3 (tests/combine.py) adds the judged share.
+[[reward]]
+name = "reward"
+aggregation = "weighted-mean"
+weights = { test_output = 1.0 }
+
+[scoring.test_output]
+aggregation = "weighted-mean"
