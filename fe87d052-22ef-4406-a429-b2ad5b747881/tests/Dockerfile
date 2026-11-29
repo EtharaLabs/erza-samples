@@ -77,14 +77,13 @@ COPY --from=source /shipped/include /opt/grader/shipped/include
 COPY --from=source /reference/include /opt/grader/reference/include
 COPY __grader__/probe.cpp __grader__/oracle.py __grader__/cases.py __grader__/test_categories.py \
      __grader__/inspect_submission.py __grader__/cpu_guard.py __grader__/report_items.py \
-     __grader__/kept_tests.json __grader__/spec_manifest.json __grader__/meter.cpp __grader__/cost_cases.py /opt/grader/
+     __grader__/kept_tests.json __grader__/spec_manifest.json __grader__/meter.cpp __grader__/cost_cases.py \
+     __grader__/judge_request.py __grader__/judge_controls.json /opt/grader/
 COPY __grader__/reference/REFERENCE.md /opt/grader/reference/REFERENCE.md
-COPY __grader__/fallback/reward.toml __grader__/fallback/judge.py /opt/grader/fallback/
-COPY test_output.py /opt/grader/fallback/test_output.py
 COPY __grader__/nojudge/reward.toml /opt/grader/nojudge/
 COPY test_output.py /opt/grader/nojudge/test_output.py
-COPY test.sh test_output.py reward.toml judge.toml /tests/
-COPY judge/prompt.md /tests/judge/prompt.md
+COPY test.sh test_output.py reward.toml judge.toml combine.py /tests/
+COPY judge/prompt.md judge/stages.json /tests/judge/
 # The probe built against the headers as shipped, for checking each Reproduction line (K10), and
 # the cost meter built against fast_float 8.3.3 as released, for the conversion-cost categories.
 RUN install -d /opt/grader/bin \
@@ -92,8 +91,9 @@ RUN install -d /opt/grader/bin \
  && g++ -std=c++17 -O2 -I /opt/grader/reference/include /opt/grader/meter.cpp -o /opt/grader/bin/reference_meter
 RUN chown -R 0:0 /opt/grader /tests \
  && chmod -R a+rX,go-w /opt/grader /tests \
- && chmod 0555 /tests/test.sh \
+ && chmod 0555 /tests/test.sh /tests/combine.py \
  && install -d -o 1000 -g 1000 /workspace /logs/verifier
 ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /workspace
 CMD ["/bin/bash"]
+USER 1000:1000

@@ -1,7 +1,5 @@
-# Scoring when the LLM judge returns no result (no judge credentials, or the judge failing on every
-# attempt): the reward is the compiled items alone, so a submission that passes every compiled check
-# scores 1.0. The judge_unavailable marker and fallback_cause = judge-unavailable record that this
-# path was taken. Gated causes (unrepaired, missing note, ...) still use ../fallback, scoring 0 there.
+# Stage 1 of two-stage judging: Reward Kit scores the compiled items alone, so a submission that passes
+# every compiled check scores 1.0 here. tests/combine.py later adds the judged items under tests/reward.toml.
 [[reward]]
 name = "reward"
 aggregation = "weighted-mean"

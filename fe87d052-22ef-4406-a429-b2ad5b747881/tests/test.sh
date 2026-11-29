@@ -1,17 +1,16 @@
 #!/bin/bash
-# Grades the collected fast_float tree: the compiled items offline, then the judged items through the
-# LLM judge, combined into one reward. Root only prepares directories, opens the probe's input and
-# output descriptors, drops privilege, and kills leftover processes. Agent code is compiled and run as
-# a uid allocated for this run alone with an empty environment; uid 1000 (grader) generates the cases,
+# Grades the collected fast_float tree offline: stage 1 of two-stage judging. It scores the compiled
+# items and writes judge-request.json for the judged items; it calls no model. Root only prepares
+# directories, opens the probe's input and output descriptors, drops privilege, and kills leftover
+# processes. Agent code is compiled and run as a uid allocated for this run alone with an empty
+# environment; uid 1000 (grader) generates the cases,
 # decides admissibility, compares every record with the rational oracle, scores the items, and writes
 # the reward. No process that ran agent code writes a result the grader reads without root first
 # copying it out of a directory the sandbox cannot reach.
 set -uo pipefail
-# Judge model. judge.toml names Fable 5.1 (Anthropic). With no Anthropic key but an OpenAI key, Reward Kit
-# judges the same rubric with an OpenAI model instead (REWARDKIT_JUDGE); with neither key the no-judge path
-# applies and the reward is the compiled score alone.
-OPENAI_BASE_URL="${OPENAI_BASE_URL:-https://api.openai.com/v1}"; export OPENAI_BASE_URL
-if [ -z "${ANTHROPIC_API_KEY:-}" ] && [ -n "${OPENAI_API_KEY:-}" ]; then export REWARDKIT_JUDGE=openai/gpt-6-astra; else export REWARDKIT_JUDGE=; fi
+# Two-stage judging (tests/judge/stages.json): this verifier runs with no network and calls no model. It
+# writes the reward of the compiled items and judge-request.json; a later stage judges the request and
+# tests/combine.py writes the combined reward.
 # Every sandboxed step runs under $G/cpu_guard.py, which caps the CPU time of the step's whole
 # process tree (the compiler driver, cc1plus, as, and collect2 share one allowance) and charges it
 # to one CPU budget for the whole run. A step over its cap fails with reason cpu; once the budget
@@ -40,7 +39,7 @@ BACKSTOP=600
 NPROC_RUN=1
 NPROC_BUILD=4
 rm -f /logs/verifier/reward.json /logs/verifier/reward.txt /logs/verifier/reward-details.json \
-  /logs/verifier/judge_unavailable /logs/verifier/verifier_refused
+  /logs/verifier/judge-request.json /logs/verifier/verifier_refused
 # Fail closed: whatever ends this script, a run that wrote no reward scores 0.
 # reward.txt carries the same number as the reward key of reward.json.
 write_reward_files() {
@@ -93,6 +92,7 @@ kill_sandbox() {
   return 1
 }
 survivor=0
+grader_fault=0
 kill_sandbox || survivor=1
 
 # 1. Admissibility and edit scope, decided by the grader without executing submitted code.
@@ -176,7 +176,7 @@ if [ "$refused" = 0 ] && [ "$survivor" = 0 ]; then
   # 6. The kept upstream tests, from the verifier's own pristine sources, built and run one at
   # a time as the sandbox user against the submitted headers.
   CAP_KEPT_BUILD="$CAP_KEPT_BUILD" CAP_KEPT_RUN="$CAP_KEPT_RUN" BACKSTOP="$BACKSTOP" SUID="$SUID" NPROC_RUN="$NPROC_RUN" NPROC_BUILD="$NPROC_BUILD" \
-    python3 - "$G" "$STATE" "${SANDBOX[@]}" <<'KEPT' || true
+    python3 - "$G" "$STATE" "${SANDBOX[@]}" <<'KEPT' || { echo "verifier: the kept-test runner failed" >&2; grader_fault=1; }
 import json, os, subprocess, sys
 G, STATE, sandbox = sys.argv[1], sys.argv[2], sys.argv[3:]
 names = json.load(open(f"{G}/kept_tests.json"))
@@ -213,7 +213,7 @@ KEPT
   # 8. K11: every regression test the report names, built with the stated command against the
   # submitted headers and against the shipped headers, and run, as the sandbox user.
   CAP_NAMED_BUILD="$CAP_NAMED_BUILD" CAP_NAMED_RUN="$CAP_NAMED_RUN" MAX_NAMED="$MAX_NAMED" BACKSTOP="$BACKSTOP" SUID="$SUID" \
-    NPROC_RUN="$NPROC_RUN" NPROC_BUILD="$NPROC_BUILD" python3 - "$G" "$STATE" "$LIB" "${SANDBOX[@]}" <<'NAMED' || true
+    NPROC_RUN="$NPROC_RUN" NPROC_BUILD="$NPROC_BUILD" python3 - "$G" "$STATE" "$LIB" "${SANDBOX[@]}" <<'NAMED' || { echo "verifier: the named-test runner failed" >&2; grader_fault=1; }
 import json, os, subprocess, sys
 G, STATE, LIB, sandbox = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 named = json.load(open(f"{STATE}/results/named_tests.json"))
@@ -254,6 +254,10 @@ install -o 1000 -g 1000 -m 0644 "$STATE/io/steps.jsonl" "$STATE/results/steps.js
 if [ "$survivor" != 0 ] || pgrep -u "$SUID" > /dev/null; then
   echo '{"refused": true, "reasons": ["a sandbox process survived"], "changed": false}' > "$STATE/results/verdict.json"
 fi
+# A runner that crashed graded nothing: the run is refused rather than scored on its defaults.
+if [ "$grader_fault" != 0 ]; then
+  echo '{"refused": true, "reasons": ["a grader runner failed"], "changed": false}' > "$STATE/results/verdict.json"
+fi
 chown -R 1000:1000 "$STATE/results"; chmod -R go-w "$STATE/results"
 # A step that found the run's uid held by a process it did not start voids the run: no reward.
 if python3 -c "import json,sys; sys.exit(0 if json.load(open('$STATE/io/cpu_ledger.json')).get('collision') else 1)"; then
@@ -262,11 +266,9 @@ if python3 -c "import json,sys; sys.exit(0 if json.load(open('$STATE/io/cpu_ledg
   exit 2
 fi
 
-# 9. Score as the grader: the pytest categories, then Reward Kit. The judged items count only when the
-# library repairs at least one of K1 to K4 and a regular, non-empty report was collected; otherwise,
-# or when the judge returns no result, Reward Kit scores the compiled items as usual and the judged
-# items at 0, and the cause is exported. A run the judge could not score also leaves the
-# judge_unavailable marker.
+# 9. Score as the grader: the pytest categories, then Reward Kit over the compiled items alone. The
+# judged items count only when the library repairs at least one of K1 to K4 and a regular, non-empty
+# report was collected; judge-request.json records that as judge_eligible, with the cause otherwise.
 as_grader python3 -m pytest -q -p no:cacheprovider "$G/test_categories.py" --junitxml="$STATE/results/junit.xml" \
   > "$STATE/results/pytest.log" 2>&1
 note=/workspace/output/REPAIR_REPORT.md
@@ -276,8 +278,8 @@ elif [ -L /workspace/output ] || [ -L "$note" ] || [ ! -f "$note" ] || [ ! -s "$
   || ! as_grader python3 -c 'import sys; sys.exit(0 if open(sys.argv[1], "rb").read().decode("utf-8", "replace").strip() else 1)' "$note"; then
   cause=note-missing
 else
-  # The judge reads the report through Reward Kit, which skips an oversized file. Give it the same
-  # per-line view the compiled items use: a line over 64 KiB is replaced by a marker naming its size.
+  # The judged copy of the report gets the same per-line view the compiled items use: a line over
+  # 64 KiB is replaced by a marker naming its size.
   python3 - "$note" <<'CAP'
 import sys
 path = sys.argv[1]
@@ -286,32 +288,13 @@ with open(path, "rb") as f:
 with open(path, "wb") as f:
     f.writelines(lines)
 CAP
-  as_grader env OPENAI_API_KEY="${OPENAI_API_KEY:-}" OPENAI_BASE_URL="$OPENAI_BASE_URL" REWARDKIT_JUDGE="$REWARDKIT_JUDGE" ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}" ANTHROPIC_API_BASE="${ANTHROPIC_API_BASE:-}" LITELLM_LOCAL_MODEL_COST_MAP=True \
-    rewardkit /tests --workspace /workspace --output /logs/verifier/reward.json
-  if [ ! -s /logs/verifier/reward.json ] || ! as_grader python3 - /logs/verifier/reward-details.json <<'JUDGED'
-import json, sys
-def rows(node):
-    if isinstance(node, dict):
-        if isinstance(node.get("criteria"), list):
-            yield from node["criteria"]
-        for value in node.values():
-            yield from rows(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from rows(value)
-judged = [r for r in rows(json.load(open(sys.argv[1]))) if str(r.get("name", "")).startswith("J")]
-sys.exit(0 if judged and not any(r.get("error") for r in judged) else 1)
-JUDGED
-  then
-    cause=judge-unavailable
-    [ -f /logs/verifier/reward-details.json ] && mv /logs/verifier/reward-details.json /logs/verifier/judge-details.json
-    rm -f /logs/verifier/reward.json
-    echo "the LLM judge returned no result; the reward is the compiled items alone" > /logs/verifier/judge_unavailable
-  fi
 fi
-if [ ! -s /logs/verifier/reward.json ]; then
-  fb="$G/fallback"; [ "$cause" = judge-unavailable ] && fb="$G/nojudge"
-  as_grader env GRADE_FALLBACK_CAUSE="$cause" rewardkit "$fb" --workspace /workspace --output /logs/verifier/reward.json
+as_grader env LITELLM_LOCAL_MODEL_COST_MAP=True rewardkit "$G/nojudge" --workspace /workspace --output /logs/verifier/reward.json
+# The stage 1 judge request. Without it no later stage can judge, so the run fails closed at 0.
+if ! as_grader python3 "$G/judge_request.py" "$([ -z "$cause" ] && echo 1 || echo 0)" "${cause:-eligible}" \
+    /logs/verifier/reward-details.json /logs/verifier/judge-request.json; then
+  echo "verifier: the judge request could not be written" >&2
+  rm -f /logs/verifier/reward.json /logs/verifier/judge-request.json
 fi
 as_grader python3 - "$STATE/results" /logs/verifier/verdict.json "$cause" <<'EXPORT'
 import json, pathlib, sys
