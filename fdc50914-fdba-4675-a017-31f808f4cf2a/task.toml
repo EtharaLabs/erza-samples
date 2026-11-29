@@ -14,6 +14,7 @@ authors = [{ name = "shraiy.khaddar", email = "shraiy.khaddar@ethara.ai" }]
 keywords = ["debugging", "regex", "ecmascript", "specification-conformance", "backtracking", "rust"]
 
 [metadata]
+reward_type = "bounded_continuous"
 difficulty = "hard"
 category = "software-engineering"
 subcategory = "debugging"
@@ -63,3 +64,14 @@ storage_mb = 10240
 gpus = 0
 workdir = "/workspace"
 skills_dir = "/harbor/skills"
+
+[upstream_provenance]
+origin = "original"
+provenance_date = "2026-11-13"
+source_kind = "public_repository"
+
+[upstream_provenance.source]
+canonical_repo = "github.com/repositories/266646779"
+fork_ancestry_digest = "sha256:4e34c17bdf407de02942e30c9e6744df7be4937ac14e79a85f8b7beef8255d39"
+base_commit = "0328ab6828471b6a8ed3b9acb8b256e285b65abc"
+event_timestamp = "2026-11-13T18:29:08Z"

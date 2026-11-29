@@ -14,6 +14,7 @@ authors = [{ name = "shraiy.khaddar", email = "shraiy.khaddar@ethara.ai" }]
 keywords = ["debugging", "python", "rfc5545", "icalendar", "recurrence", "specification-conformance", "rewardkit"]
 
 [metadata]
+reward_type = "bounded_continuous"
 difficulty = "hard"
 category = "software-engineering"
 subcategory = "debugging"
@@ -63,3 +64,14 @@ storage_mb = 10240
 gpus = 0
 workdir = "/workspace"
 skills_dir = "/harbor/skills"
+
+[upstream_provenance]
+origin = "original"
+provenance_date = "2026-11-14"
+source_kind = "public_repository"
+
+[upstream_provenance.source]
+canonical_repo = "github.com/repositories/26876372"
+fork_ancestry_digest = "sha256:4b71858caaf295e12896700775bd20bc1c9b843bd81d1d5951efbd9c5b314462"
+base_commit = "a78cbd81d5d03b5f126eb36edb92bca78972c804"
+event_timestamp = "2026-11-14T10:33:55Z"

@@ -15,6 +15,7 @@ authors = [{ name = "shraiy.khaddar", email = "shraiy.khaddar@ethara.ai" }]
 keywords = ["debugging", "cpp", "floating-point", "ieee-754", "number-parsing", "specification-conformance"]
 
 [metadata]
+reward_type = "bounded_continuous"
 difficulty = "hard"
 category = "software-engineering"
 subcategory = "debugging"
@@ -64,3 +65,14 @@ storage_mb = 10240
 gpus = 0
 workdir = "/workspace"
 skills_dir = "/harbor/skills"
+
+[upstream_provenance]
+origin = "original"
+provenance_date = "2026-11-14"
+source_kind = "public_repository"
+
+[upstream_provenance.source]
+canonical_repo = "github.com/repositories/305438763"
+fork_ancestry_digest = "sha256:a4ad81015a06c6eb2672407320b4fb61130ffaa160e6bc60c4000c32013fc52e"
+base_commit = "dbeabeeb3e6791cb96994c2a7a084c36e62ccfb2"
+event_timestamp = "2026-11-14T12:15:00Z"
