@@ -1,6 +1,7 @@
 #!/bin/bash
-# Grades the collected raft module: the compiled items offline, then the judged items through the LLM
-# judge, combined into one reward.
+# Stage 1 of two-stage judging (tests/judge/stages.json): grades the collected raft module's compiled
+# items offline, writes their reward, and writes judge-request.json for stage 2. It calls no model and
+# needs no network; tests/combine.sh joins the stage 2 scores into the final reward.
 # Root prepares directories, opens every step's input and output files, drops privilege, and
 # kills leftover processes. Submitted code is compiled and run only as a uid allocated for this
 # run alone, under an empty environment, a CPU cap on its whole process tree, a whole-run CPU
@@ -8,11 +9,6 @@
 # the compiled items with pytest, and runs Reward Kit, which writes the reward. Root copies every
 # file a sandboxed step wrote out of the sandbox before the grader reads it.
 set -uo pipefail
-# Judge model. judge.toml names Fable 5.1 (Anthropic). With no Anthropic key but an OpenAI key, Reward Kit
-# judges the same rubric with an OpenAI model instead (REWARDKIT_JUDGE); with neither key the no-judge path
-# applies and the reward is the compiled score alone.
-OPENAI_BASE_URL="${OPENAI_BASE_URL:-https://api.openai.com/v1}"; export OPENAI_BASE_URL
-if [ -z "${ANTHROPIC_API_KEY:-}" ] && [ -n "${OPENAI_API_KEY:-}" ]; then export REWARDKIT_JUDGE=openai/gpt-6-astra; else export REWARDKIT_JUDGE=; fi
 # Caps are ceil(20 x the reference's largest measured tree CPU time per step across linux/amd64
 # and linux/arm64); the named regression tests run under the limits instruction.md states.
 declare -A CAP=([harness_build]=130 [CA]=122 [CB]=45 [CRA]=28 [CR]=77 [CS]=144 [ck]=444 [named_build]=120 [named_run]=10)
@@ -28,7 +24,7 @@ CATEGORIES=(CA CB CRA CR CS)
 
 OUT=/logs/verifier
 rm -f "$OUT/reward.json" "$OUT/reward.txt" "$OUT/reward-details.json" "$OUT/judge-details.json" \
-  "$OUT/judge_unavailable" "$OUT/verifier_refused"
+  "$OUT/judge_unavailable" "$OUT/verifier_refused" "$OUT/judge-request.json"
 # Fail closed: whatever ends this script, a run that wrote no reward scores 0.
 # reward.txt carries the same number as the reward key of reward.json.
 write_reward_files() {
@@ -146,7 +142,8 @@ if [ "$refused" = 0 ] && [ "$survivor" = 0 ]; then
   if [ "$survivor" = 0 ]; then
     CAP_BUILD="${CAP[named_build]}" CAP_RUN="${CAP[named_run]}" NPROC_RUN="$NPROC_RUN" NPROC_BUILD="$NPROC_BUILD" \
     BACKSTOP="$BACKSTOP" SUID="$SUID" MAX_NAMED="$MAX_NAMED" \
-      python3 - "$G" "$STATE" "${SANDBOX[@]}" <<'NAMED' || true
+      python3 - "$G" "$STATE" "${SANDBOX[@]}" <<'NAMED' \
+      || { echo "verifier: the named regression step failed (exit $?); K7 is scored from no outcomes" >&2; rm -f "$STATE/io/named_outcomes.json"; }
 import json, os, shutil, subprocess, sys
 G, STATE, sandbox = sys.argv[1], sys.argv[2], sys.argv[3:]
 env = os.environ
@@ -198,44 +195,22 @@ if [ "$survivor" = 1 ] || grep -q '"collision"' "$STATE/io/steps.jsonl"; then
   exit 2
 fi
 
-# 7. Score the compiled items with pytest, then Reward Kit. The judged items count only when one of K1
-# to K4 passes and a regular, non-empty report was collected; otherwise, or when the judge returns no
-# result, Reward Kit scores the compiled items as usual and the judged items at 0, and the cause is
-# exported. A run the judge could not score also leaves the judge_unavailable marker.
+# 7. Score the compiled items with pytest, then Reward Kit over the compiled layouts alone. The judged
+# items count only when one of K1 to K4 passes and a regular, non-empty report was collected; otherwise
+# fallback/ scores them 0 here and the cause is exported. Either way stage 1 writes the compiled-only
+# reward and judge-request.json; stage 2 judges the request and tests/combine.sh writes the final reward.
 as_grader python3 "$G/compiled.py" "$G" "$STATE/results" "$OUT"
 RK=(env -u PYTHONPATH GRADE_RESULTS="$STATE/results" LITELLM_LOCAL_MODEL_COST_MAP=True)
 note=/workspace/output/REPAIR_REPORT.md
-cause=""
+cause=judge-deferred
 if ! as_grader "${RK[@]}" /opt/rewardkit/bin/python /tests/test_output.py; then cause=unrepaired
 elif [ -L /workspace/output ] || [ -L "$note" ] || [ ! -f "$note" ] || [ ! -s "$note" ] \
   || ! as_grader python3 -c 'import sys; sys.exit(0 if open(sys.argv[1], "rb").read().decode("utf-8", "replace").strip() else 1)' "$note"; then
   cause=note-missing
-else
-  as_grader "${RK[@]}" OPENAI_API_KEY="${OPENAI_API_KEY:-}" OPENAI_BASE_URL="$OPENAI_BASE_URL" REWARDKIT_JUDGE="$REWARDKIT_JUDGE" ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}" ANTHROPIC_API_BASE="${ANTHROPIC_API_BASE:-}" \
-    /opt/rewardkit/bin/rewardkit /tests --workspace /workspace --output "$OUT/reward.json"
-  if [ ! -s "$OUT/reward.json" ] || ! as_grader python3 - "$OUT/reward-details.json" <<'JUDGED'
-import json, sys
-def rows(node):
-    if isinstance(node, dict):
-        if isinstance(node.get("criteria"), list):
-            yield from node["criteria"]
-        for value in node.values():
-            yield from rows(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from rows(value)
-judged = [r for r in rows(json.load(open(sys.argv[1]))) if str(r.get("name", "")).startswith("J")]
-sys.exit(0 if judged and not any(r.get("error") for r in judged) else 1)
-JUDGED
-  then
-    cause=judge-unavailable
-    [ -f "$OUT/reward-details.json" ] && mv "$OUT/reward-details.json" "$OUT/judge-details.json"
-    rm -f "$OUT/reward.json"
-    echo "the LLM judge returned no result; the reward is the compiled items alone" > "$OUT/judge_unavailable"
-  fi
 fi
-if [ ! -s "$OUT/reward.json" ]; then
-  fb="$G/fallback"; [ "$cause" = judge-unavailable ] && fb="$G/nojudge"
-  as_grader "${RK[@]}" GRADE_FALLBACK_CAUSE="$cause" /opt/rewardkit/bin/rewardkit "$fb" --workspace /workspace --output "$OUT/reward.json"
-fi
+fb="$G/fallback"; [ "$cause" = judge-deferred ] && fb="$G/nojudge"
+as_grader "${RK[@]}" GRADE_FALLBACK_CAUSE="$cause" /opt/rewardkit/bin/rewardkit "$fb" --workspace /workspace --output "$OUT/reward.json"
+report="$note"; [ "$cause" = note-missing ] && report=/dev/null
+as_grader python3 "$G/judge_request.py" "$G" /tests "$STATE/results" "$report" "$OUT/judge-request.json" \
+  || { echo "verifier: judge-request.json could not be written" >&2; rm -f "$OUT/judge-request.json"; }
 echo "{\"fallback_cause\": \"${cause}\"}" > "$OUT/fallback_cause.json"

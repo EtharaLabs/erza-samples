@@ -40,3 +40,7 @@ Once every node is up, the network is connected, messages are delivered in order
    - the name of the regression test that reproduces it.
 
    Mark each claim as verified by running code or as inferred without running code. State which causes must be repaired together for a property to hold.
+
+## How the repair is checked
+
+The verifier drives the repaired library through its own deterministic simulation and records each fault schedule under a `category` (asynchronous storage with crashes, snapshots taken around apply, reads with asynchronous storage, reads, and replication with snapshots and pre-vote). Every schedule in every category must keep the four properties above.

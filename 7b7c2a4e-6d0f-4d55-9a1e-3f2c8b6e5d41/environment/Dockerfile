@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Agent CLIs, preinstalled so Harbor finds them and skips its run-time install: the task image then needs no
 # network at setup ([environment] network_mode = "no-network"). Same versions Harbor installs: Node 22,
 # @openai/codex 0.166.0 and Claude Code 2.1.311 (stable channel), linked into /usr/local/bin as Harbor does.
@@ -6,6 +7,7 @@ RUN npm install -g --no-fund --no-audit @openai/codex@0.166.0 @anthropic-ai/clau
     && npm cache clean --force
 
 FROM golang:1.26.10-bookworm@sha256:23ce71337b726608afb1bc00986e630a05034a87a87ea1fc2cd1ae5cf33387eb
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=mod GOPROXY=off GOSUMDB=off CGO_ENABLED=0
 COPY raft/go.mod raft/go.sum /opt/deps/
 RUN cd /opt/deps && GOPROXY=https://proxy.golang.org go mod download all \
@@ -44,3 +46,5 @@ RUN mkdir -p /etc/codex /etc/claude-code \
     && chmod 0444 /etc/codex/managed_config.toml /etc/claude-code/managed-settings.json \
     && grep -qx 'web_search = "disabled"' /etc/codex/managed_config.toml \
     && python3 -c "import json; d=set(json.load(open('/etc/claude-code/managed-settings.json'))['permissions']['deny']); raise SystemExit(0 if {'WebSearch','WebFetch'} <= d else 1)"
+# The final stage runs as the agent's user ([agent] user = "1000:1000").
+USER 1000:1000

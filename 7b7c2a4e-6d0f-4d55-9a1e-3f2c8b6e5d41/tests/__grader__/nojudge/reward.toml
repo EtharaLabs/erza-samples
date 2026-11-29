@@ -1,7 +1,7 @@
-# Scoring when the LLM judge returns no result (no judge credentials, or the judge failing on every
-# attempt): the reward is the compiled items alone, so a submission that passes every compiled check
-# scores 1.0. The judge_unavailable marker and fallback_cause = judge-unavailable record that this
-# path was taken. Gated causes (unrepaired, missing note, ...) still use ../fallback, scoring 0 there.
+# Stage 1 scoring of a repaired run with a report: the reward is the compiled items alone, so a
+# submission that passes every compiled check scores 1.0 here. fallback_cause = judge-deferred records
+# that the judged items wait for stage 2; tests/combine.sh writes the final reward from its scores.
+# Gated causes (unrepaired, missing note) still use ../fallback, scoring the judged dimension 0.
 [[reward]]
 name = "reward"
 aggregation = "weighted-mean"

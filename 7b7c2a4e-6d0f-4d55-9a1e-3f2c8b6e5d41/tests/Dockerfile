@@ -1,4 +1,5 @@
-# Separate verifier for the Raft safety task; only the LLM judge uses the network.
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+# Separate verifier for the Raft safety task: stage 1 of two-stage judging, with no network.
 ARG SOURCE_DATE_EPOCH=1793606400
 
 # Hash-locked pytest, installed into a directory the runtime reads through PYTHONPATH.
@@ -46,12 +47,15 @@ RUN cp -R /opt/grader/harness /tmp/h && cd /tmp/h && go mod edit -replace go.etc
  && rm -rf /tmp/h /tmp/h.test
 COPY test_output.py /opt/grader/fallback/test_output.py
 COPY test_output.py /opt/grader/nojudge/test_output.py
-COPY test.sh judge.toml reward.toml test_output.py /tests/
-COPY judge/prompt.md /tests/judge/prompt.md
+COPY test.sh judge.toml reward.toml test_output.py combine.sh combine.py /tests/
+COPY judge/prompt.md judge/stages.json /tests/judge/
 RUN chown -R 0:0 /opt/grader /opt/pydeps /opt/gocache /opt/rewardkit /opt/rewardkit-python /tests \
  && chmod -R a+rX,go-w /opt/grader /opt/pydeps /opt/gocache /opt/rewardkit /opt/rewardkit-python /tests \
- && chmod 0555 /tests/test.sh \
+ && chmod 0555 /tests/test.sh /tests/combine.sh \
  && install -d -o 1000 -g 1000 /workspace /logs/verifier
 ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /workspace
+# The image user matches [agent] user; Harbor runs the verifier as [verifier] user (root), which test.sh
+# needs to allocate the sandbox uid and drop privilege.
+USER 1000:1000
 CMD ["/bin/bash"]
