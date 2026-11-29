@@ -1,5 +1,7 @@
 #!/bin/bash
-# Verifier for the repaired python-dateutil, in the separate verifier image; only the LLM judge uses the network.
+# Verifier for the repaired python-dateutil, in the separate no-network verifier image. It makes no model call:
+# it is stage 1 of two-stage judging (tests/judge/stages.json), scoring the compiled criteria and writing
+# judge-request.json for the stage 2 judge; tests/combine.py (stage 3) writes the final reward.
 # Root only prepares directories, locks the collected artifacts, copies root-owned build trees,
 # supervises sandbox children, and moves their outputs once every uid-1001 process is gone.
 # Submitted code runs only as uid 1001 (sandbox) with an empty environment. uid 1000 (grader)
@@ -17,13 +19,8 @@
 # children together run at most 2600 s of wall time. A child whose CPU limit exceeds the CPU it can
 # burn in 200 s (K3, the suite runs) is stopped by the wall ceiling first; both end in "budget".
 set -uo pipefail
-# Judge model. judge.toml names Fable 5.1 (Anthropic). With no Anthropic key but an OpenAI key, Reward Kit
-# judges the same rubric with an OpenAI model instead (REWARDKIT_JUDGE); with neither key the no-judge path
-# applies and the reward is the compiled score alone.
-OPENAI_BASE_URL="${OPENAI_BASE_URL:-https://api.openai.com/v1}"; export OPENAI_BASE_URL
-if [ -z "${ANTHROPIC_API_KEY:-}" ] && [ -n "${OPENAI_API_KEY:-}" ]; then export REWARDKIT_JUDGE=openai/gpt-6-astra; else export REWARDKIT_JUDGE=; fi
 rm -f /logs/verifier/reward.json /logs/verifier/reward.txt /logs/verifier/reward-details.json \
-  /logs/verifier/judge-details.json /logs/verifier/judge_unavailable
+  /logs/verifier/judge-request.json /logs/verifier/judge_unavailable
 # Fail closed: whatever ends this script, a run that wrote no reward scores 0.
 # reward.txt carries the same number as the reward key of reward.json.
 write_reward_files() {
@@ -196,11 +193,12 @@ grade assemble --categories "$STATE/results/categories.json" --baseline "$G/ship
   --own-sigs "$STATE/results/own-sigs.json" --manifest "$G/shipped_manifest.json" --workspace "$SUB" \
   --out "$STATE/results/results.json" --diagnostics "$STATE/results/check-diagnostics.json"
 
-# 7. Reward Kit over the compiled and the judged criteria. A gate inside the compiled criteria scores
-# every criterion 0 when none of C01 to C05 passes; the judge runs only when one of them passes and
-# /workspace/output/NOTES.md is a regular, non-empty UTF-8 file of at most 64 KiB. Otherwise, or when
-# the judge returns no result, Reward Kit scores the compiled criteria as usual and the judged ones at
-# 0, and the cause is exported. A run the judge could not score also leaves the judge_unavailable marker.
+# 7. Stage 1 of two-stage judging. Reward Kit scores the compiled criteria alone; a gate inside them scores
+# every criterion 0 when none of C01 to C05 passes. When one passes and /workspace/output/NOTES.md is a
+# regular, non-empty UTF-8 file of at most 64 KiB, the grader writes judge-request.json
+# (trinity.judge-request/v1): the pins of tests/judge/stages.json, the prompt, each judged criterion with
+# its known controls, the note as the solver output, and the compiled scores. Stage 2 judges that request
+# and tests/combine.py combines both into the final reward. reward.json here is the compiled score alone.
 cause=""
 if ! as_grader env GRADE_RESULTS="$STATE/results/results.json" python3 -I -B /tests/test_output.py; then cause=unrepaired
 elif [ -L /workspace/output ] || [ -L "$NOTE" ] || [ ! -f "$NOTE" ] \
@@ -213,38 +211,20 @@ except UnicodeDecodeError:
 sys.exit(0 if len(raw) <= 64 * 1024 and text.strip() else 1)' "$NOTE"; then
   cause=note-missing
 else
-  as_grader env GRADE_RESULTS="$STATE/results/results.json" OPENAI_API_KEY="${OPENAI_API_KEY:-}" OPENAI_BASE_URL="$OPENAI_BASE_URL" REWARDKIT_JUDGE="$REWARDKIT_JUDGE" ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}" \
-    ANTHROPIC_API_BASE="${ANTHROPIC_API_BASE:-}" rewardkit /tests --workspace /workspace --output /logs/verifier/reward.json
-  if [ ! -s /logs/verifier/reward.json ] || ! as_grader python3 -I -B - /logs/verifier/reward-details.json <<'JUDGED'
-import json, sys
-def rows(node):
-    if isinstance(node, dict):
-        if isinstance(node.get("criteria"), list):
-            yield from node["criteria"]
-        for value in node.values():
-            yield from rows(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from rows(value)
-judged = [r for r in rows(json.load(open(sys.argv[1]))) if str(r.get("name", "")).startswith("J")]
-sys.exit(0 if judged and not any(r.get("error") for r in judged) else 1)
-JUDGED
-  then
-    cause=judge-unavailable
-    [ -f /logs/verifier/reward-details.json ] && mv /logs/verifier/reward-details.json /logs/verifier/judge-details.json
-    rm -f /logs/verifier/reward.json
-    echo "the LLM judge returned no result; the reward is the compiled criteria alone" > /logs/verifier/judge_unavailable
-  fi
+  cause=judge-stage-2
+  install -o 1000 -g 1000 -m 0640 "$NOTE" "$STATE/results/note.md"
+  as_grader env GRADE_RESULTS="$STATE/results/results.json" python3 -I -B "$G/judge_request_build.py" \
+    --stages /tests/judge/stages.json --prompt /tests/judge/prompt.md --rubric /tests/judge.toml \
+    --controls "$G/judge_controls.json" --note "$STATE/results/note.md" --out "$STATE/results/judge-request.json" \
+    || rm -f "$STATE/results/judge-request.json"
 fi
-if [ ! -s /logs/verifier/reward.json ]; then
-  fb=/opt/grader/fallback; [ "$cause" = judge-unavailable ] && fb=/opt/grader/nojudge
-  as_grader env GRADE_RESULTS="$STATE/results/results.json" GRADE_FALLBACK_CAUSE="$cause" \
-    rewardkit "$fb" --workspace /workspace --output /logs/verifier/reward.json
-fi
+fb=/opt/grader/fallback; [ "$cause" = judge-stage-2 ] && fb=/opt/grader/nojudge
+as_grader env GRADE_RESULTS="$STATE/results/results.json" GRADE_FALLBACK_CAUSE="$cause" \
+  rewardkit "$fb" --workspace /workspace --output /logs/verifier/reward.json
 echo "{\"fallback_cause\": \"${cause}\"}" > /logs/verifier/fallback_cause.json
 
 # 8. The grader's results beside the reward.
-for name in results.json check-diagnostics.json score-diagnostics.json cpu-ledger \
+for name in results.json judge-request.json check-diagnostics.json score-diagnostics.json cpu-ledger \
     own-sigs.status.json K1.status.json K2.status.json K3.status.json K4.status.json K5.status.json K6.status.json \
     shipped-suite.status.json own-suite.status.json own-on-shipped.status.json \
     shipped-suite-collect.status.json own-suite-collect.status.json own-on-shipped-collect.status.json; do

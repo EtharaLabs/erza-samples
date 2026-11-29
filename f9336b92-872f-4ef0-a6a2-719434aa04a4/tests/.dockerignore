@@ -5,6 +5,7 @@
 !test_output.py
 !judge.toml
 !judge/prompt.md
+!judge/stages.json
 !__grader__
 __grader__/selftest
 **/__pycache__

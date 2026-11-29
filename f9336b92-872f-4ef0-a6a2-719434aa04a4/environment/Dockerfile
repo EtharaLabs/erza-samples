@@ -160,7 +160,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /workspace
 USER 1000:1000
 CMD ["/bin/bash"]
-# Harbor runs agent setup as the image user; the agent itself runs as [agent].user (1000:1000).
+# Root installs the agent CLIs and their managed configs below; the final stage drops to [agent].user (1000:1000).
 USER root
 COPY --from=agent-cli /usr/local/bin/node /usr/local/bin/node
 COPY --from=agent-cli /usr/local/lib/node_modules/@openai/codex /usr/local/lib/node_modules/@openai/codex
@@ -186,3 +186,4 @@ RUN mkdir -p /etc/codex /etc/claude-code \
     && chmod 0444 /etc/codex/managed_config.toml /etc/claude-code/managed-settings.json \
     && grep -qx 'web_search = "disabled"' /etc/codex/managed_config.toml \
     && python3 -c "import json; d=set(json.load(open('/etc/claude-code/managed-settings.json'))['permissions']['deny']); raise SystemExit(0 if {'WebSearch','WebFetch'} <= d else 1)"
+USER 1000:1000

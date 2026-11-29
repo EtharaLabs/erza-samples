@@ -135,18 +135,26 @@ RUN cd /bake/run \
  && as_sandbox python3 -I -B /opt/runner/sigs.py /bake/lib 3> /bake/shipped_sigs.json \
  && python3 -I -B -c "import collections,json,sys; r=json.load(open('/bake/shipped_baseline.json')); c=collections.Counter(r.get('outcomes', {}).values()); print('shipped baseline', r.get('exit'), r.get('collect_errors'), dict(sorted(c.items()))); sys.exit(0 if r.get('exit') == 0 and c['failed'] == 0 and c['passed'] > 1000 else 1)"
 
-FROM base AS runtime
+# The final stage starts from the public runtime that tests/judge/stages.json pins, so stage 3 (tests/combine.py)
+# runs on exactly this base; the grader's whole filesystem comes from the base stage built above.
+FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 AS runtime
 ARG SOURCE_DATE_EPOCH
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY --from=base / /
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    LITELLM_LOCAL_MODEL_COST_MAP=True \
+    PYTHONTZPATH=/usr/local/lib/python3.12/site-packages/tzdata/zoneinfo
 LABEL org.opencontainers.image.title="rfc5545-dateutil verifier" \
       org.opencontainers.image.description="Separate no-network verifier grading a repaired python-dateutil against RFC 5545" \
       org.opencontainers.image.source="https://github.com/dateutil/dateutil" \
       org.opencontainers.image.licenses="BSD-3-Clause" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159"
-COPY __grader__/canonical.py __grader__/cli.py __grader__/grade.py __grader__/refload.py __grader__/supervise.py /opt/grader/
+COPY __grader__/canonical.py __grader__/cli.py __grader__/grade.py __grader__/refload.py __grader__/supervise.py \
+     __grader__/judge_request_build.py __grader__/judge_controls.json /opt/grader/
+COPY __grader__/reference/REFERENCE.md /opt/grader/reference/REFERENCE.md
 COPY __grader__/gen/ /opt/grader/gen/
 COPY __grader__/score/ /opt/grader/score/
 COPY __grader__/checks/ /opt/grader/checks/
-COPY __grader__/reference/REFERENCE.md /opt/grader/reference/REFERENCE.md
 COPY __grader__/fallback/ /opt/grader/fallback/
 COPY test_output.py /opt/grader/fallback/test_output.py
 COPY __grader__/nojudge/ /opt/grader/nojudge/
@@ -156,12 +164,12 @@ COPY --from=bake /opt/grader/shipped/ /opt/grader/shipped/
 COPY --from=bake /bake/cases/ /opt/grader/cases/
 COPY --from=bake /bake/shipped_manifest.json /bake/shipped_baseline.json /bake/shipped_sigs.json /opt/grader/
 COPY test.sh reward.toml test_output.py judge.toml /tests/
-COPY judge/prompt.md /tests/judge/
+COPY judge/prompt.md judge/stages.json /tests/judge/
 RUN find /opt/grader /opt/runner /tests -name __pycache__ -prune -exec rm -rf {} + \
  && chown -R 0:0 /opt/runner /tests && chmod -R a+rX,go-w /opt/runner /tests \
  && chmod 0755 /tests/test.sh \
  && chown -R 1000:1000 /opt/grader && chmod -R u+rwX,go-rwx /opt/grader \
  && install -d -o 1000 -g 1000 -m 0755 /workspace /logs/verifier
 WORKDIR /workspace
-USER root
+USER 1000:1000
 CMD ["/bin/bash"]
