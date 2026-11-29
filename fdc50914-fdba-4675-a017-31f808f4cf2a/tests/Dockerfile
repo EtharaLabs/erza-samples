@@ -286,13 +286,13 @@ COPY __grader__/harness /opt/grader/harness
 COPY __grader__/cases /opt/grader/cases
 COPY __grader__/refuse.py /opt/grader/refuse.py
 COPY __grader__/reference/ROOT_CAUSE.md /opt/grader/reference/ROOT_CAUSE.md
-COPY __grader__/fallback/reward.toml __grader__/fallback/judge.py /opt/grader/fallback/
-COPY test_output.py /opt/grader/fallback/test_output.py
+COPY __grader__/build_request.py /opt/grader/build_request.py
+COPY __grader__/controls /opt/grader/controls
 COPY __grader__/nojudge/reward.toml /opt/grader/nojudge/
 COPY test_output.py /opt/grader/nojudge/test_output.py
 COPY __grader__/expected.json /opt/grader/expected.json
 COPY test.sh reward.toml test_output.py judge.toml /tests/
-COPY judge/prompt.md /tests/judge/prompt.md
+COPY judge/prompt.md judge/stages.json /tests/judge/
 RUN sed -i 's#directory = "/vendor"#directory = "/opt/cargo-vendor"#' /opt/grader/cargo-config.toml \
  && printf '\n[net]\noffline = true\n' >> /opt/grader/cargo-config.toml \
  && chown -R 0:0 /opt/grader /tests /opt/rust /opt/cargo-vendor \
@@ -305,5 +305,5 @@ ENV PATH=/opt/rust/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     LITELLM_LOCAL_MODEL_COST_MAP=True
 WORKDIR /workspace
-USER root
+USER 1000:1000
 CMD ["/bin/bash"]

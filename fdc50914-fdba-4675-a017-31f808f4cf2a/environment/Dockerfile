@@ -183,3 +183,4 @@ RUN find / -xdev -type f \( -name claude.exe -o -name claude \) -path '*claude-c
          done; \
        done < /tmp/claude-bins \
     && rm -rf /tmp/claude_no_preload.py /tmp/claude-bins /tmp/preload-check
+USER 1000:1000

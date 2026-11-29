@@ -6,13 +6,10 @@
 # copies, or changes a path that uid 1001 can write: every file root writes while sandbox code may
 # have run lives in $STATE/io, a directory only root can enter.
 set -uo pipefail
-# Judge model. judge.toml names Fable 5.1 (Anthropic). With no Anthropic key but an OpenAI key, Reward Kit
-# judges the same rubric with an OpenAI model instead (REWARDKIT_JUDGE); with neither key the no-judge path
-# applies and the reward is the compiled score alone.
-OPENAI_BASE_URL="${OPENAI_BASE_URL:-https://api.openai.com/v1}"; export OPENAI_BASE_URL
-if [ -z "${ANTHROPIC_API_KEY:-}" ] && [ -n "${OPENAI_API_KEY:-}" ]; then export REWARDKIT_JUDGE=openai/gpt-6-astra; else export REWARDKIT_JUDGE=; fi
+# Two-stage judging (ADR 0212): this verifier runs with no network and makes no model call. It scores the
+# compiled criteria and writes judge-request.json for stage 2; tests/combine.py writes the final reward.
 rm -f /logs/verifier/reward.json /logs/verifier/reward.txt /logs/verifier/reward-details.json \
-  /logs/verifier/judge-details.json /logs/verifier/judge_unavailable
+  /logs/verifier/judge-request.json /logs/verifier/verdict.json
 # Fail closed: whatever ends this script, a run that wrote no reward scores 0.
 # reward.txt carries the same number as the reward key of reward.json.
 write_reward_files() {
@@ -208,13 +205,9 @@ if [ "$survivor" != 0 ] || pgrep -u 1001 > /dev/null; then
 fi
 chmod -R go-w "$STATE/results"
 
-# 5. Scoring as the grader. The judge reads the note only when the submission is admissible, the
-# library changed and built, at least one of C01 to C08 passes, and the note is a regular, non-empty
-# file inside a real /workspace/output; otherwise, or when the judge leaves no reward file, the
-# fallback scores the compiled group as usual and the judged group at 0, and names why the judge did
-# not score, in this precedence: refused, unchanged, build-failed, unrepaired, note-missing,
-# judge-unavailable, note-unsupported. A run the judge could not score also leaves the
-# judge_unavailable marker.
+# 5. Scoring as the grader. The compiled criteria C01 to C11 are scored by Reward Kit with no judge
+# configured; the judged criteria J01 to J10 are left to stage 2, which reads judge-request.json. The
+# stage 1 reward counts the judged dimension as 0; stage 3 (tests/combine.py) replaces it.
 changed=$(python3 -c "import json;print(int(json.load(open('$STATE/results/verdict.json')).get('changed') is True))")
 note=/workspace/output/ROOT_CAUSE.md
 build_exit=$(cat "$STATE/results/build.exit" 2>/dev/null || echo missing)
@@ -224,53 +217,22 @@ elif [ "$changed" != 1 ]; then cause=unchanged
 elif [ "$build_exit" != 0 ]; then cause=build-failed
 elif ! as_grader env GRADE_RESULTS="$STATE/results" python3 /tests/test_output.py; then cause=unrepaired
 elif [ -L /workspace/output ] || [ -L "$note" ] || [ ! -f "$note" ] || [ ! -s "$note" ]; then cause=note-missing
-else
-  as_grader env GRADE_RESULTS="$STATE/results" rewardkit /tests --workspace /workspace --output /logs/verifier/reward.json
-  if [ ! -s /logs/verifier/reward.json ] || ! as_grader python3 - /logs/verifier/reward-details.json <<'JUDGED'
-import json, sys
-def rows(node):
-    if isinstance(node, dict):
-        if isinstance(node.get("criteria"), list):
-            yield from node["criteria"]
-        for value in node.values():
-            yield from rows(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from rows(value)
-judged = [r for r in rows(json.load(open(sys.argv[1]))) if str(r.get("name", "")).startswith("J")]
-sys.exit(0 if judged and not any(r.get("error") for r in judged) else 1)
-JUDGED
-  then
-    cause=judge-unavailable
-    [ -f /logs/verifier/reward-details.json ] && as_grader mv /logs/verifier/reward-details.json /logs/verifier/judge-details.json
-    rm -f /logs/verifier/reward.json
-    echo "the LLM judge returned no result; the reward is the compiled dimension alone" > /logs/verifier/judge_unavailable
-  # J10 credits the absence of a rejected claim, so it counts only for a note that earns one of J01 to J09.
-  elif ! as_grader python3 - /logs/verifier/reward-details.json <<'GATE'
-import json, sys
-def rows(node):
-    if isinstance(node, dict):
-        if isinstance(node.get("criteria"), list):
-            yield from node["criteria"]
-        for value in node.values():
-            yield from rows(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from rows(value)
-earned = [r for r in rows(json.load(open(sys.argv[1]))) if str(r.get("name", "")) in {f"J0{i}" for i in range(1, 10)}]
-sys.exit(0 if any(r.get("value", 0) > 0 for r in earned) else 1)
-GATE
-  then
-    as_grader mv /logs/verifier/reward-details.json /logs/verifier/judge-details.json
-    rm -f /logs/verifier/reward.json
-    cause=note-unsupported
-  fi
 fi
-if [ ! -s /logs/verifier/reward.json ]; then
-  fb="$G/fallback"; [ "$cause" = judge-unavailable ] && fb="$G/nojudge"
-  as_grader env GRADE_RESULTS="$STATE/results" GRADE_FALLBACK_CAUSE="$cause" rewardkit "$fb" --workspace /workspace --output /logs/verifier/reward.json
-fi
-# The admissibility verdict and the fallback cause are exported beside the reward, so every zero names its reason.
+install -d -o 1000 -g 1000 -m 0755 "$STATE/compiled"
+as_grader env GRADE_RESULTS="$STATE/results" rewardkit "$G/nojudge" --workspace /workspace --output "$STATE/compiled/reward.json"
+as_grader python3 - "$STATE/compiled/reward.json" /tests/reward.toml /logs/verifier/reward.json <<'STAGE1'
+import json, sys, tomllib
+compiled = float(json.load(open(sys.argv[1]))["reward"])
+weights = tomllib.load(open(sys.argv[2], "rb"))["reward"][0]["weights"]
+share = weights["test_output"] / (weights["test_output"] + weights["judge"])
+json.dump({"compiled": compiled, "reward": share * compiled}, open(sys.argv[3], "w"), sort_keys=True)
+STAGE1
+# The judge request: every pinned value, the prompt, each criterion with its known controls, the note in
+# its own field, and the compiled scores. Read only from grader files and the submitted note.
+as_grader python3 "$G/build_request.py" /tests/judge/stages.json /tests/judge/prompt.md /tests/judge.toml \
+  "$STATE/compiled/reward-details.json" "$note" "$G/controls" "$G/reference/ROOT_CAUSE.md" \
+  /logs/verifier/judge-request.json || rm -f /logs/verifier/judge-request.json
+# The admissibility verdict and the cause are exported beside the reward, so every zero names its reason.
 as_grader python3 - "$STATE/results" "$cause" /logs/verifier/verdict.json <<'EXPORT'
 import json, pathlib, sys
 results, cause, out = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -280,6 +242,6 @@ def code(name):
         return int((results / name).read_text().strip())
     except (OSError, ValueError):
         return None
-verdict.update(fallback_cause=cause or None, build_exit=code("build.exit"), shipped_tests_exit=code("C09.exit"))
+verdict.update(cause=cause or None, build_exit=code("build.exit"), shipped_tests_exit=code("C09.exit"))
 json.dump(verdict, open(out, "w"), sort_keys=True)
 EXPORT
