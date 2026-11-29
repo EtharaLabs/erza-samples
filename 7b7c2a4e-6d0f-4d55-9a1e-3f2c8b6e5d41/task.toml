@@ -14,6 +14,7 @@ authors = [{ name = "shraiy.khaddar", email = "shraiy.khaddar@ethara.ai" }]
 keywords = ["debugging", "go", "raft", "consensus", "distributed-systems", "fault-tolerance"]
 
 [metadata]
+reward_type = "bounded_continuous"
 difficulty = "hard"
 category = "software-engineering"
 subcategory = "debugging"
@@ -23,6 +24,7 @@ interface = ["terminal", "go"]
 skill_type = ["debugging-heuristic", "specification-reading"]
 tags = ["etcd-raft", "consensus", "linearizability", "durability", "deterministic-simulation", "go"]
 null_floor = 0.0
+discrimination_weight = 0.2857
 platforms = ["linux/amd64", "linux/arm64"]
 
 [verifier]
@@ -62,3 +64,14 @@ storage_mb = 10240
 gpus = 0
 workdir = "/workspace"
 skills_dir = "/harbor/skills"
+
+[upstream_provenance]
+origin = "original"
+provenance_date = "2026-11-06"
+source_kind = "public_repository"
+
+[upstream_provenance.source]
+canonical_repo = "github.com/repositories/571342238"
+fork_ancestry_digest = "sha256:cb90fc27e6ac9fe37a7827c1d0232531bbb3df2a702966a47a84803a57c45d08"
+base_commit = "c51f010c851edd0dada5af41bafbf68e54617767"
+event_timestamp = "2026-11-06T04:00:25Z"

@@ -11,6 +11,7 @@ authors = [{ name = "ananya.vashisth", email = "ananya.vashisth@ethara.ai" }]
 keywords = ["python", "static-site-generator", "debugging", "build-chain", "root-cause-analysis"]
 
 [metadata]
+reward_type = "bounded_continuous"
 difficulty = "hard"
 category = "software-engineering"
 subcategory = "debugging"
@@ -54,3 +55,14 @@ memory_mb = 4096
 storage_mb = 10240
 gpus = 0
 skills_dir = "/skills"
+
+[upstream_provenance]
+origin = "original"
+provenance_date = "2026-11-14"
+source_kind = "public_repository"
+
+[upstream_provenance.source]
+canonical_repo = "github.com/repositories/1339810677"
+fork_ancestry_digest = "sha256:1a686289e444b8667ddeed3a506f52d35ed443442d889a9e356b9ccc536af0f8"
+base_commit = "3fc71e1dd010768bfc059959725dab95991da32f"
+event_timestamp = "2026-11-14T09:01:45Z"

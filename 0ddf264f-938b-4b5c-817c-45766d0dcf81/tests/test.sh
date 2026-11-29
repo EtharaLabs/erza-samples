@@ -22,15 +22,15 @@ STATE="$PAGECRAFT_VERIFIER_STATE"
 PY="${VERIFIER_PYTHON:-python3}"
 
 mkdir -p "$LOG_DIR"
-rm -f "$LOG_DIR/reward.txt" "$LOG_DIR/reward.json" "$LOG_DIR/reward-details.json" \
+rm -f "/logs/verifier/reward.txt" "$LOG_DIR/reward.json" "$LOG_DIR/reward-details.json" \
       "$LOG_DIR/judge-details.json" "$LOG_DIR/judge_unavailable"
 # Fail closed: whatever ends this script, set -e included, a run that wrote no reward scores 0.
 # reward.txt carries the same number as the reward key of reward.json.
 write_reward_files() {
     [ -s "$LOG_DIR/reward.json" ] || echo "{\"reward\": 0.0}" > "$LOG_DIR/reward.json"
     "$PY" -c 'import json, sys; print(float(json.load(open(sys.argv[1]))["reward"]))' "$LOG_DIR/reward.json" \
-        > "$LOG_DIR/reward.txt" 2>/dev/null \
-        || { echo "{\"reward\": 0.0}" > "$LOG_DIR/reward.json"; echo 0.0 > "$LOG_DIR/reward.txt"; }
+        > "/logs/verifier/reward.txt" 2>/dev/null \
+        || { echo "{\"reward\": 0.0}" > "$LOG_DIR/reward.json"; echo 0.0 > "/logs/verifier/reward.txt"; }
 }
 trap write_reward_files EXIT
 rm -rf "$STATE"
