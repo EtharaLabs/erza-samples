@@ -44,8 +44,8 @@ def main() -> int:
     judged: dict[str, tuple[float, float]] = {}
     for row in rubric:
         item = items.get(row["id"])
-        # Stage 2 writes outcome "scored" only when it scored every item; a gap writes no reward.
-        if scores.get("outcome") != "scored" or item is None:
+        # A stage 2 gap item records a reason and no score, so _score refuses it: no reward is written.
+        if item is None:
             raise SystemExit(f"combine: stage 2 did not score {row['id']}, so no reward is written")
         passed = _score(item.get("score"))
         judged[row["id"]] = (float(row["weight"]), 1.0 - passed if row.get("negate") else passed)

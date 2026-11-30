@@ -135,7 +135,7 @@ RUN cd /bake/run \
  && as_sandbox python3 -I -B /opt/runner/sigs.py /bake/lib 3> /bake/shipped_sigs.json \
  && python3 -I -B -c "import collections,json,sys; r=json.load(open('/bake/shipped_baseline.json')); c=collections.Counter(r.get('outcomes', {}).values()); print('shipped baseline', r.get('exit'), r.get('collect_errors'), dict(sorted(c.items()))); sys.exit(0 if r.get('exit') == 0 and c['failed'] == 0 and c['passed'] > 1000 else 1)"
 
-# The final stage starts from the public runtime that tests/judge/stages.json pins, so stage 3 (tests/combine.py)
+# The final stage starts from the public runtime that tests/judge/stages.json pins, so stage 3 (tests/combine.sh)
 # runs on exactly this base; the grader's whole filesystem comes from the base stage built above.
 FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 AS runtime
 ARG SOURCE_DATE_EPOCH
