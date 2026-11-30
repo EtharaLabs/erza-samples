@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Stage 3 of two-stage judging: combine the stage 1 request and the stage 2 scores into the reward.
 
 Runs with no network on the pinned runtime, with /tests, /judge/judge-request.json and
@@ -20,6 +19,9 @@ REQUEST = Path("/judge/judge-request.json")
 SCORES = Path("/judge/judge-scores.json")
 OUT = Path("/logs/verifier/reward.json")
 GATES = TESTS / ".gate/judge.toml"
+# The request's compiled-score keys stage 1 writes: the compiled share and the judge eligibility flag.
+COMPILED_SHARE = "test_output"
+ELIGIBLE = "judge_eligible"
 
 
 def criteria(path: Path) -> list[dict]:
@@ -37,16 +39,16 @@ def main() -> int:
         print("combine: stage 2 did not score every judged item; no reward", file=sys.stderr)
         return 1
     weights = tomllib.loads((TESTS / "reward.toml").read_text(encoding="utf-8"))["reward"][0]["weights"]
-    compiled = float(request["compiled"]["test_output"])
+    compiled = float(request["compiled"][COMPILED_SHARE])
     share = 0.0
-    if request["compiled"]["judge_eligible"] == 1:
+    if request["compiled"][ELIGIBLE]:
         total = sum(row["weight"] for row in judged)
         met = sum(
             row["weight"] * (1 - items[row["id"]]["score"] if row.get("negate") else items[row["id"]]["score"])
             for row in judged
         )
         share = met / total
-    reward = (weights["test_output"] * compiled + weights["judge"] * share) / sum(weights.values())
+    reward = (weights[COMPILED_SHARE] * compiled + weights["judge"] * share) / sum(weights.values())
     if any(items[row["id"]]["score"] == 0 for row in gates):
         reward = 0.0
     OUT.write_text(json.dumps({"compiled": compiled, "reward": reward}, sort_keys=True) + "\n", encoding="utf-8")

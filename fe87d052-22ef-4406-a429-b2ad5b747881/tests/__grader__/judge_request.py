@@ -17,6 +17,9 @@ TESTS = Path("/tests")
 GRADER = Path("/opt/grader")
 REPORT = Path("/workspace/output/REPAIR_REPORT.md")
 PINNED = ("provider", "model", "temperature", "seed", "trials", "passLabel")
+# The compiled share Reward Kit reports, and the eligibility flag combine reads, as request keys.
+COMPILED_SHARE = "test_output"
+ELIGIBLE = "judge_eligible"
 
 
 def number(value: float) -> int | float:
@@ -25,9 +28,9 @@ def number(value: float) -> int | float:
 
 def compiled_scores(details: dict) -> dict[str, int | float]:
     """Each compiled criterion's score, and the compiled share Reward Kit aggregated from them."""
-    (component,) = [c for c in details["reward"]["components"] if c["name"] == "test_output"]
+    component = {c["name"]: c for c in details["reward"]["components"]}[COMPILED_SHARE]
     scores = {row["name"]: number(row["value"]) for row in component["detail"]["criteria"]}
-    scores["test_output"] = number(component["detail"]["score"])
+    scores[COMPILED_SHARE] = number(component["detail"]["score"])
     return scores
 
 
@@ -38,7 +41,7 @@ def main() -> None:
     controls = json.loads((GRADER / "judge_controls.json").read_text(encoding="utf-8"))
     compiled = compiled_scores(json.loads(Path(details_path).read_text(encoding="utf-8")))
     # Combine counts the judged items only when stage 1 found them eligible.
-    compiled["judge_eligible"] = int(eligible)
+    compiled[ELIGIBLE] = int(eligible)
     if eligible:
         output = REPORT.read_bytes().decode("utf-8", "replace")
     else:
