@@ -1,4 +1,3 @@
-#!/usr/local/bin/python3 -B
 """Stage 3 of two-stage judging for the Pagecraft chain-repair task: stage 1 and 2 scores to a reward.
 
 Runs on the pinned public runtime with no network, a read-only root and the standard library alone. It reads
@@ -25,6 +24,14 @@ SCORES = Path("/judge/judge-scores.json")
 OUTPUT = Path("/logs/verifier/reward.json")
 NOTE_FRAME = "=== /app/output/note.md ===\n"
 OUTCOME = re.compile(r"(c(0[1-9]|1[01])|k[12])_")
+# Field names and values of the stage 2 scores record and tests/reward.toml, read from one place.
+NAME_FIELD = "name"
+ROOT_REWARD = "reward"
+OUTCOME_FIELD = "outcome"
+STATUS_FIELD = "status"
+SCORED = "scored"
+REQUEST_DIGEST_FIELD = "requestSha256"
+ABSENT_NOTE = "(absent)"
 REGISTERED = re.compile(r'^criteria\.\w+\(weight=(\d+), name="(\w+)"\)$', re.MULTILINE)
 
 
@@ -54,17 +61,17 @@ def judged_weights(tests: Path) -> dict[str, int]:
 
 def root_weights(tests: Path) -> dict[str, float]:
     rewards = tomllib.loads((tests / "reward.toml").read_text(encoding="utf-8"))["reward"]
-    root = next(row for row in rewards if row.get("name") == "reward")
+    root = next(row for row in rewards if row.get(NAME_FIELD) == ROOT_REWARD)
     return {key: float(value) for key, value in root["weights"].items()}
 
 
 def judged_scores(scores: dict[str, object], expected: set[str]) -> dict[str, float]:
     items = scores.get("items")
-    if scores.get("outcome") != "scored" or not isinstance(items, list):
+    if scores.get(OUTCOME_FIELD) != SCORED or not isinstance(items, list):
         raise CombineError("stage 2 did not score every item")
     found: dict[str, float] = {}
     for item in items:
-        if not isinstance(item, dict) or item.get("status") != "scored":
+        if not isinstance(item, dict) or item.get(STATUS_FIELD) != SCORED:
             raise CombineError("stage 2 recorded a gap")
         identity = str(item.get("id"))
         if identity in found:
@@ -83,7 +90,7 @@ def note_present(output: object) -> bool:
     if not isinstance(output, str) or not output.startswith(NOTE_FRAME):
         raise CombineError("the request output is not the framed note")
     body = output[len(NOTE_FRAME) :].removesuffix("\n")
-    return body != "(absent)" and bool(body.strip())
+    return body != ABSENT_NOTE and bool(body.strip())
 
 
 def combine(tests: Path, request: dict[str, object], scores: dict[str, object]) -> dict[str, float]:
@@ -109,7 +116,7 @@ def main() -> int:
         raw_request = REQUEST.read_bytes()
         request = json.loads(raw_request)
         scores = json.loads(SCORES.read_text(encoding="utf-8"))
-        if scores.get("requestSha256") != hashlib.sha256(raw_request).hexdigest():
+        if scores.get(REQUEST_DIGEST_FIELD) != hashlib.sha256(raw_request).hexdigest():
             raise CombineError("the scores judged another request")
         reward = combine(TESTS, request, scores)
         OUTPUT.write_text(json.dumps(reward, sort_keys=True) + "\n", encoding="utf-8")
